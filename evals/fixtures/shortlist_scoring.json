@@ -1,0 +1,6 @@
+{
+  "must_have_weight": 10,
+  "nice_to_have_weight": 3,
+  "sprint_weight": 0.05,
+  "max_reasons": 3
+}

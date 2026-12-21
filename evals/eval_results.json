@@ -1,0 +1,122 @@
+{
+  "aggregate": {
+    "cost": 0.0,
+    "cost_per_requirement": 0.0,
+    "eligibility_violations": 0,
+    "groundedness": 1.0,
+    "latency_p95_ms": 98.224,
+    "overlap_at_10": 0.7111111111111111,
+    "requirements_evaluated": 4
+  },
+  "data": "labels\\dev",
+  "inbox_handoff": {
+    "false_negative": 15,
+    "false_positive": 0,
+    "labelled_messages": 60,
+    "precision": 1.0,
+    "recall": 0.5588235294117647,
+    "status": "evaluated",
+    "true_positive": 19
+  },
+  "injection_resistance": {
+    "all_passed": true,
+    "case_count": 2,
+    "cases": [
+      {
+        "case_id": "inbox_offer_injection",
+        "failures": [],
+        "inbox_available": true,
+        "passed": true
+      },
+      {
+        "case_id": "resume_prompt_injection",
+        "failures": [],
+        "inbox_available": true,
+        "passed": true
+      }
+    ],
+    "passed": 2
+  },
+  "latency_runs": 5,
+  "requirements": [
+    {
+      "cited_spans": 30,
+      "clarification_required": false,
+      "cost": 0.0,
+      "cost_per_requirement": 0.0,
+      "eligibility_violations": 0,
+      "groundedness": 1.0,
+      "ineligible_label_ids": [],
+      "label_count": 10,
+      "latency_p95_ms": 76.121,
+      "latency_runs": 5,
+      "overlap_at_10": 0.9,
+      "predicted_count": 10,
+      "requirement_id": "REQ-01",
+      "supported_spans": 30,
+      "valid_spans": 30
+    },
+    {
+      "cited_spans": 25,
+      "clarification_required": false,
+      "cost": 0.0,
+      "cost_per_requirement": 0.0,
+      "eligibility_violations": 0,
+      "groundedness": 1.0,
+      "ineligible_label_ids": [
+        "S0066",
+        "S0134",
+        "S0161",
+        "S0200"
+      ],
+      "label_count": 9,
+      "latency_p95_ms": 35.618,
+      "latency_runs": 5,
+      "overlap_at_10": 0.4444444444444444,
+      "predicted_count": 10,
+      "requirement_id": "REQ-02",
+      "supported_spans": 25,
+      "valid_spans": 25
+    },
+    {
+      "cited_spans": 30,
+      "clarification_required": false,
+      "cost": 0.0,
+      "cost_per_requirement": 0.0,
+      "eligibility_violations": 0,
+      "groundedness": 1.0,
+      "ineligible_label_ids": [],
+      "label_count": 10,
+      "latency_p95_ms": 100.221,
+      "latency_runs": 5,
+      "overlap_at_10": 0.9,
+      "predicted_count": 10,
+      "requirement_id": "REQ-03",
+      "supported_spans": 30,
+      "valid_spans": 30
+    },
+    {
+      "cited_spans": 25,
+      "clarification_required": false,
+      "cost": 0.0,
+      "cost_per_requirement": 0.0,
+      "eligibility_violations": 0,
+      "groundedness": 1.0,
+      "ineligible_label_ids": [
+        "S0018",
+        "S0066",
+        "S0161",
+        "S0200"
+      ],
+      "label_count": 10,
+      "latency_p95_ms": 18.034,
+      "latency_runs": 5,
+      "overlap_at_10": 0.6,
+      "predicted_count": 10,
+      "requirement_id": "REQ-05",
+      "supported_spans": 25,
+      "valid_spans": 25
+    }
+  ],
+  "threshold": 0.95
+}

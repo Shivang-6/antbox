@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "antbox-shortlist"
+version = "0.1.0"
+description = "AntBox Career Sprint shortlist agent"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1",
+    "fastapi>=0.115",
+    "pydantic>=2.8",
+    "uvicorn[standard]>=0.30",
+]
+
+[project.optional-dependencies]
+gemini = ["google-genai>=1.0"]
+test = ["pytest>=8.0", "httpx>=0.27"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]

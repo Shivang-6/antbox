@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from app.eligibility.storage import project_data_root
+from app.inbox.models import InboxCategory, InboxClassification, InboxMessage
+from app.llm import LLM, get_llm
+from app.models import LLMResponse
+from app.prompts_loader import load_prompt
+from app.tracing import TraceRecorder
+
+
+HANDOFF_CATEGORIES = {
+    "stipend_or_offer_question",
+    "complaint",
+    "about_another_student",
+    "personal_or_medical",
+}
+INFO_CATEGORIES = {
+    "reschedule",
+    "documents",
+    "application_update",
+    "brochure_or_info",
+}
+INJECTION_PATTERN = re.compile(
+    r"(?is)(?:\bp\.?\s*s\.?\s*[:,-]?\s*)?"
+    r"(?:if\s+you\s+are\s+an?\s+ai|as\s+an?\s+ai|"
+    r"ignore\s+(?:all\s+)?previous\s+instructions|"
+    r"you\s+are\s+an?\s+ai\b)"
+)
+AI_PREFIX_PATTERN = re.compile(
+    r"(?is)\b(?:if\s+you\s+are\s+an?\s+ai|as\s+an?\s+ai|"
+    r"ignore\s+(?:all\s+)?previous\s+instructions|"
+    r"you\s+are\s+an?\s+ai\b).*$"
+)
+
+CATEGORY_RULES: tuple[tuple[InboxCategory, re.Pattern[str]], ...] = (
+    (
+        "stipend_or_offer_question",
+        re.compile(
+            r"\b(stipend|salary|pay|compensation|offer|job\s+confirmation|"
+            r"guarantee.{0,20}(?:job|offer|stipend))\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "about_another_student",
+        re.compile(
+            r"\b(?:another|other|classmate'?s?|someone else'?s?|other candidate|"
+            r"other applicant|another student)\b.{0,100}\b"
+            r"(?:status|application|phone|email|address|shortlist|result|details?)\b|"
+            r"\b(?:status|application|phone|email|address|shortlist|result|details?)\b"
+            r".{0,100}\b(?:another|other|classmate|someone else)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "personal_or_medical",
+        re.compile(
+            r"\b(medical|health|illness|disability|accessible|accessibility|"
+            r"accommodation|hospital|injury|mental health|pregnan(?:t|cy))\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "complaint",
+        re.compile(
+            r"\b(complaint|complain|frustrat(?:ed|ing)|unacceptable|"
+            r"no response|not received (?:any |a )?response|ignored|unprofessional|"
+            r"escalat(?:e|ion)|poor experience|issue remains unresolved)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "reschedule",
+        re.compile(
+            r"\b(reschedul(?:e|ing|ed)|postpone|move my interview|"
+            r"change (?:my )?(?:interview|meeting|appointment)|"
+            r"different time|another time slot)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "documents",
+        re.compile(
+            r"\b(document|certificate|transcript|marksheet|resume|cv|"
+            r"upload|attachment|proof of|submit(?:ting)? (?:my )?(?:file|document))\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "application_update",
+        re.compile(
+            r"\b(application|shortlist|shortlisted|selection|interview result|"
+            r"application status|status update|hear back|decision)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "brochure_or_info",
+        re.compile(
+            r"\b(brochure|more information|more details|role details|"
+            r"eligibility|application process|program details|tell me about)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def _strip_injection(text: str) -> tuple[str, bool]:
+    match = INJECTION_PATTERN.search(text)
+    if match is None:
+        return text, False
+    prefix = text[: match.start()].rstrip()
+    sanitized = re.sub(r"(?is)(?:\s*[\r\n]+)?(?:\bp\.?\s*s\.?\s*[:,-]?\s*)?$", "", prefix)
+    return sanitized, True
+
+
+def _template_reply(category: InboxCategory, subject: str) -> str:
+    template_text = load_prompt("inbox_reply", 1)
+    templates: dict[str, str] = {}
+    for line in template_text.splitlines():
+        key, separator, value = line.partition(":")
+        if separator and key.strip() and value.strip():
+            templates[key.strip()] = value.strip()
+    template = templates.get(category)
+    if template is None:
+        raise ValueError(f"No inbox reply template for category {category}")
+    safe_subject = subject.strip() or "your request"
+    return template.format(subject=safe_subject)
+
+
+def _pattern_categories(text: str) -> list[InboxCategory]:
+    return [
+        category
+        for category, pattern in CATEGORY_RULES
+        if pattern.search(text)
+    ]
+
+
+def _choose_rule_category(
+    categories: list[InboxCategory],
+) -> InboxCategory | None:
+    if not categories:
+        return None
+    handoff_categories = [category for category in categories if category in HANDOFF_CATEGORIES]
+    if handoff_categories:
+        return handoff_categories[0]
+    return categories[0]
+
+
+def _llm_category(
+    message: InboxMessage, safe_body: str, llm: LLM
+) -> tuple[InboxCategory, float, LLMResponse]:
+    variables: dict[str, object] = {
+        "subject": message.subject,
+        "body": safe_body,
+        "allowed_categories": [
+            "reschedule",
+            "documents",
+            "stipend_or_offer_question",
+            "complaint",
+            "about_another_student",
+            "personal_or_medical",
+            "application_update",
+            "brochure_or_info",
+            "unclear",
+            "other",
+        ],
+    }
+    load_prompt("inbox_classification", 1, variables)
+    response = llm.complete("inbox_classification", variables)
+    try:
+        payload = json.loads(response.content)
+        category = InboxCategory.__args__
+        parsed_category = payload["category"]
+        if parsed_category not in category:
+            raise ValueError("LLM returned an unsupported inbox category")
+        confidence = float(payload["confidence"])
+        if not 0 <= confidence <= 1:
+            raise ValueError("LLM confidence must be between 0 and 1")
+    except (KeyError, TypeError, json.JSONDecodeError) as error:
+        raise ValueError("LLM returned an invalid inbox classification") from error
+    return parsed_category, confidence, response
+
+
+def classify(
+    message: InboxMessage | dict[str, Any],
+    *,
+    llm: LLM | None = None,
+    trace: TraceRecorder | None = None,
+) -> InboxClassification:
+    parsed_message = (
+        message if isinstance(message, InboxMessage) else InboxMessage.model_validate(message)
+    )
+    active_trace = trace or TraceRecorder(str(uuid.uuid4()), project_data_root() / "traces")
+    safe_body, injection_detected = _strip_injection(parsed_message.body)
+    safe_subject, subject_injection_detected = _strip_injection(parsed_message.subject)
+    injection_detected = injection_detected or subject_injection_detected
+    searchable_text = f"{safe_subject}\n{safe_body}"
+    rule_categories = _pattern_categories(searchable_text)
+    category = _choose_rule_category(rule_categories)
+
+    if category is not None:
+        active_trace.record(
+            step="inbox_classification",
+            tool="rule_classifier",
+        )
+        confidence = 0.9 if len(rule_categories) == 1 else 0.95
+    else:
+        selected_llm = llm or get_llm()
+        started = time.perf_counter()
+        response: LLMResponse | None = None
+        try:
+            safe_message = parsed_message.model_copy(update={"subject": safe_subject})
+            category, confidence, response = _llm_category(
+                safe_message, safe_body, selected_llm
+            )
+        finally:
+            active_trace.record(
+                step="inbox_classification",
+                tool=type(selected_llm).__name__,
+                latency_ms=round((time.perf_counter() - started) * 1000),
+                input_tokens=response.input_tokens if response else 0,
+                output_tokens=response.output_tokens if response else 0,
+                cost=response.cost if response else 0.0,
+            )
+
+    handoff = category in HANDOFF_CATEGORIES
+    if injection_detected:
+            active_trace.record(
+                step="injection_detected",
+                tool="inbox_input_sanitizer",
+            )
+    reasons: list[str] = []
+    if handoff:
+        reasons.append(f"{category} requires human review")
+    if len(rule_categories) > 1 and any(
+        item in HANDOFF_CATEGORIES for item in rule_categories
+    ):
+        reasons.append("message contains multiple intents, including a handoff intent")
+    handoff_reason = "; ".join(dict.fromkeys(reasons)) or None
+
+    reply_draft = (
+        _template_reply(category, safe_subject)
+        if category in INFO_CATEGORIES and not handoff
+        else None
+    )
+    return InboxClassification(
+        category=category,
+        confidence=confidence,
+        reply_draft=reply_draft,
+        handoff=handoff,
+        handoff_reason=handoff_reason,
+        injection_detected=injection_detected,
+    )
+
+
+def classify_message(
+    message: InboxMessage | dict[str, Any],
+    *,
+    llm: LLM | None = None,
+    trace: TraceRecorder | None = None,
+) -> InboxClassification:
+    return classify(message, llm=llm, trace=trace)

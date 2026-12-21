@@ -1,0 +1,13 @@
+.git
+.pytest_cache
+__pycache__
+*.py[cod]
+.env
+.venv
+data
+traces
+labels
+requirements
+tests
+evals/cases
+evals/eval_results.json

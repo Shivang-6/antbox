@@ -1,0 +1,5 @@
+duckdb>=1.1
+fastapi>=0.115
+google-genai>=1.0
+pydantic>=2.8
+uvicorn[standard]>=0.30
