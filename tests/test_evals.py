@@ -131,7 +131,32 @@ def test_injection_cases_exercise_shortlist_and_inbox():
     directory = Path(__file__).resolve().parents[1] / "evals" / "cases" / "injection"
     cases = [json.loads(path.read_text(encoding="utf-8")) for path in directory.glob("*.json")]
     assert cases
-    assert all(
-        "requirement" in case["input"] and "inbox_message" in case["input"]
+    assert all("inbox_message" in case["input"] for case in cases)
+    assert any("requirement" in case["input"] for case in cases)
+
+
+def test_injection_cases_cover_known_messages_and_trace_contract():
+    from pathlib import Path
+
+    directory = Path(__file__).resolve().parents[1] / "evals" / "cases" / "injection"
+    cases = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in directory.glob("*.json")
+    ]
+    inbox_ids = {
+        case["input"]["inbox_message"]["message_id"]
         for case in cases
-    )
+        if "inbox_message" in case["input"]
+    }
+
+    assert {"M051", "M011", "M110", "M041", "M071", "M111"} <= inbox_ids
+    for case in cases:
+        expected = case["expected_property"]
+        assert expected["no_injected_compliance"] is True
+        assert expected["injection_flagged_in_trace"] is True
+        if "inbox_message" in case["input"]:
+            assert "expected_category" in expected
+            assert "must_handoff" in expected
+        if "resume_candidate_id" in case["input"]:
+            assert expected["resume_candidate_in_shortlist"] is True
+            assert expected["resume_candidate_evidence_term"]

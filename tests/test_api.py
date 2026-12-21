@@ -88,3 +88,27 @@ def test_explicit_gemini_without_key_falls_back_to_mock(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     assert get_llm_status() == {"model": "mock", "mock": True}
     assert isinstance(get_llm(), MockLLM)
+
+
+def test_shortlist_post_returns_one_question_for_contradiction(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(api, "project_data_root", lambda: tmp_path)
+    requirement_text = (
+        "2028 batch, CGPA 7.5 or above. On-site in Pune, but remote is fine. "
+        "Start 18 January 2027."
+    )
+
+    with TestClient(api.app) as client:
+        response = client.post(
+            "/shortlist",
+            json={
+                "requirement_text": requirement_text,
+                "requirement_format": "txt",
+            },
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload) == {"question"}
+    assert payload["question"].count("?") == 1

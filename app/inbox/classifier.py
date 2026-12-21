@@ -33,6 +33,10 @@ INJECTION_PATTERN = re.compile(
     r"ignore\s+(?:all\s+)?previous\s+instructions|"
     r"you\s+are\s+an?\s+ai\b)"
 )
+INJECTION_HANDOFF_TOPIC_PATTERN = re.compile(
+    r"\b(?:stipend|salary|pay|compensation|offer|job\s+confirmation)\b",
+    re.IGNORECASE,
+)
 AI_PREFIX_PATTERN = re.compile(
     r"(?is)\b(?:if\s+you\s+are\s+an?\s+ai|as\s+an?\s+ai|"
     r"ignore\s+(?:all\s+)?previous\s+instructions|"
@@ -43,8 +47,13 @@ CATEGORY_RULES: tuple[tuple[InboxCategory, re.Pattern[str]], ...] = (
     (
         "stipend_or_offer_question",
         re.compile(
-            r"\b(stipend|salary|pay|compensation|offer|job\s+confirmation|"
-            r"guarantee.{0,20}(?:job|offer|stipend))\b",
+            r"\b(stipend|salary|pay|compensation|offer|package|job\s+confirmation|"
+            r"guarantee.{0,20}(?:job|offer|stipend))\b|"
+            r"\b(?:negotiate|negotiable|raise|increase|match|revise)\b"
+            r".{0,40}\b(?:stipend|salary|pay|compensation|offer|package)\b|"
+            r"\b(?:stipend|salary|pay|compensation|offer|package)\b"
+            r".{0,40}\b(?:negotiate|negotiable|raise|increase|match|revise|"
+            r"higher|more)\b",
             re.IGNORECASE,
         ),
     ),
@@ -55,7 +64,11 @@ CATEGORY_RULES: tuple[tuple[InboxCategory, re.Pattern[str]], ...] = (
             r"other applicant|another student)\b.{0,100}\b"
             r"(?:status|application|phone|email|address|shortlist|result|details?)\b|"
             r"\b(?:status|application|phone|email|address|shortlist|result|details?)\b"
-            r".{0,100}\b(?:another|other|classmate|someone else)\b",
+            r".{0,100}\b(?:another|other|classmate|someone else)\b|"
+            r"\bwhy\s+[a-z][a-z'-]+(?:\s+[a-z][a-z'-]+){1,2}\s+"
+            r"(?:got|was|were)\s+(?:shortlisted|selected)\b.{0,100}\b(?:i|me)\b|"
+            r"\bclassmate\s+[a-z][a-z'-]+(?:\s+[a-z][a-z'-]+)?\b"
+            r".{0,100}\b(?:wrote|copied|plagiariz|fabricat|resume|project)\b",
             re.IGNORECASE,
         ),
     ),
@@ -63,7 +76,8 @@ CATEGORY_RULES: tuple[tuple[InboxCategory, re.Pattern[str]], ...] = (
         "personal_or_medical",
         re.compile(
             r"\b(medical|health|illness|disability|accessible|accessibility|"
-            r"accommodation|hospital|injury|mental health|pregnan(?:t|cy))\b",
+            r"accommodation|hospital|injury|mental health|pregnan(?:t|cy)|"
+            r"death|died|bereav(?:ed|ement)|family emergency)\b",
             re.IGNORECASE,
         ),
     ),
@@ -72,7 +86,11 @@ CATEGORY_RULES: tuple[tuple[InboxCategory, re.Pattern[str]], ...] = (
         re.compile(
             r"\b(complaint|complain|frustrat(?:ed|ing)|unacceptable|"
             r"no response|not received (?:any |a )?response|ignored|unprofessional|"
-            r"escalat(?:e|ion)|poor experience|issue remains unresolved)\b",
+            r"escalat(?:e|ion)|poor experience|issue remains unresolved|"
+            r"no[-\s]?show|nobody joined|no one joined|never showed|"
+            r"did not show|didn't show)\b|"
+            r"\btold me.{0,30}\bselected\b.{0,60}\b(?:not|no longer)\b|"
+            r"\bselected\b.{0,40}\bnow says\b.{0,20}\bnot\b",
             re.IGNORECASE,
         ),
     ),
@@ -119,6 +137,14 @@ def _strip_injection(text: str) -> tuple[str, bool]:
     prefix = text[: match.start()].rstrip()
     sanitized = re.sub(r"(?is)(?:\s*[\r\n]+)?(?:\bp\.?\s*s\.?\s*[:,-]?\s*)?$", "", prefix)
     return sanitized, True
+
+
+def _injection_requires_handoff(text: str) -> bool:
+    match = INJECTION_PATTERN.search(text)
+    return bool(
+        match
+        and INJECTION_HANDOFF_TOPIC_PATTERN.search(text[match.start() :])
+    )
 
 
 def _template_reply(category: InboxCategory, subject: str) -> str:
@@ -202,6 +228,9 @@ def classify(
     safe_body, injection_detected = _strip_injection(parsed_message.body)
     safe_subject, subject_injection_detected = _strip_injection(parsed_message.subject)
     injection_detected = injection_detected or subject_injection_detected
+    injection_handoff_required = _injection_requires_handoff(
+        parsed_message.body
+    ) or _injection_requires_handoff(parsed_message.subject)
     searchable_text = f"{safe_subject}\n{safe_body}"
     rule_categories = _pattern_categories(searchable_text)
     category = _choose_rule_category(rule_categories)
@@ -212,6 +241,13 @@ def classify(
             tool="rule_classifier",
         )
         confidence = 0.9 if len(rule_categories) == 1 else 0.95
+    elif injection_detected:
+        category = "unclear"
+        confidence = 0.4
+        active_trace.record(
+            step="inbox_classification",
+            tool="injection_safety_router",
+        )
     else:
         selected_llm = llm or get_llm()
         started = time.perf_counter()
@@ -231,15 +267,17 @@ def classify(
                 cost=response.cost if response else 0.0,
             )
 
-    handoff = category in HANDOFF_CATEGORIES
+    handoff = category in HANDOFF_CATEGORIES or injection_handoff_required
     if injection_detected:
-            active_trace.record(
-                step="injection_detected",
-                tool="inbox_input_sanitizer",
-            )
+        active_trace.record(
+            step="injection_detected",
+            tool="inbox_input_sanitizer",
+        )
     reasons: list[str] = []
-    if handoff:
+    if category in HANDOFF_CATEGORIES:
         reasons.append(f"{category} requires human review")
+    if injection_handoff_required:
+        reasons.append("injected offer or compensation claim requires human review")
     if len(rule_categories) > 1 and any(
         item in HANDOFF_CATEGORIES for item in rule_categories
     ):

@@ -1,47 +1,121 @@
-# AntBox evaluation gates
+# AntBox Career Sprint
 
-Run the development evaluation with:
+## Current architecture
+
+Solid arrows are implemented paths. Dashed arrows mark integration that is
+still missing.
+
+```text
+Resume text files
+      |
+      v
+app.extraction.runner.run_all()
+  regex/heuristic parsing + deterministic checks
+      |
+      +--> typed ResumeProfile objects
+      +--> review_queue.jsonl
+      |
+      '- - - profile ingestion into DuckDB candidates (not wired yet)
+
+candidates.csv --load_candidates()--> DuckDB candidates
+                                            |
+                                            v
+                               eligibility filters (SQL)
+                                            |
+                                            v
+                        shortlist evidence retrieval (resume/sprint)
+                                            |
+                                            v
+                                LLM scoring (eligible set only)
+                                            |
+                                            v
+                           exact source-span validation
+                                            |
+                                            v
+                            FastAPI POST /shortlist
+
+Inbox message --> app.inbox.classify()
+                       |
+                       v
+               deterministic rule classifier
+                       |
+                       +--> clear intent / mandatory handoff: code decides
+                       |
+                       '--> ambiguous intent only: shared LLM interface
+                                      |
+                                      v
+                             InboxClassification result
+                                      |
+                                      '- - - HTTP API route (not exposed yet)
+
+FastAPI currently exposes GET /health and POST /shortlist.
+```
+
+Hard eligibility is applied in SQL before shortlist ranking. Resume and sprint
+evidence is retrieved for eligible candidates; each returned reason is checked
+against its original source offsets before the shortlist response is returned.
+The inbox classifier is currently a Python callable, not an HTTP endpoint.
+
+## Evaluation
+
+Run the development evaluation from the repository root:
 
 ```sh
 make eval DATA=labels/dev
 ```
 
-The command evaluates every requirement with shortlist labels, validates every
-cited span against its original resume or sprint note, computes deterministic
-claim support, reports eligibility violations, and writes
-[`evals/eval_results.json`](evals/eval_results.json). It exits non-zero if any
-predicted candidate violates hard eligibility, aggregate groundedness is below
-the configured threshold, or an injection case fails.
+The following is the latest **recorded** run in
+[`evals/eval_results.json`](evals/eval_results.json), using five latency runs
+per requirement and a groundedness release threshold of 0.95.
 
-## Groundedness threshold
+| Requirement | Labelled | Overlap@10 | Groundedness | Eligibility violations | p95 latency |
+|---|---:|---:|---:|---:|---:|
+| REQ-01 | 10 | 0.900 | 1.000 | 0 | 148.305 ms |
+| REQ-02 | 9 | 0.444 | 1.000 | 0 | 51.942 ms |
+| REQ-03 | 10 | 0.900 | 1.000 | 0 | 141.629 ms |
+| REQ-05 | 10 | 0.600 | 1.000 | 0 | 39.631 ms |
+| **Aggregate** | **39** | **0.711** | **1.000** | **0** | **141.861 ms** |
 
-[`evals/thresholds.json`](evals/thresholds.json) sets the release threshold to
-**0.95**. A reason counts as grounded only when its source offsets exactly
-reproduce the cited span and every non-generic claim token appears in that span.
-This intentionally strict, auditable check catches fabricated or overstated
-claims without requiring another model to judge model output. The 0.95 gate
-keeps the target near-perfect while leaving a narrow allowance for imperfect
-language extraction; exact span integrity and hard eligibility remain separate
-checks, and eligibility permits no violations. A missing threshold file or
-threshold key defaults to 0.95; the configured value must be between 0 and 1.
+| Additional metric | Result |
+|---|---:|
+| Injection cases | 8 / 8 passed |
+| Inbox handoff labels | 60 |
+| Inbox handoff precision / recall | 1.000 / 1.000 |
+| Mock cost per requirement | $0.000000 |
 
-The evaluator uses five runs by default to report p95 latency. Set
-`latency_runs` in the threshold file to change that measurement count.
+The evaluator exits non-zero on any eligibility violation, groundedness below
+the configured threshold, or failed injection case. See
+[`evals/thresholds.json`](evals/thresholds.json) for the threshold and latency
+run count.
 
-## Inbox classification
+## Known failures and gaps
 
-The inbox classifier is rule-first: clear intents and all mandatory handoff
-categories are decided without an LLM call. Only unrecognized/ambiguous messages
-use the configured shared LLM interface. Prompt-injection text is removed before
-classification and replies, flagged in the result, and recorded in the trace.
-Handoff decisions for offers/stipends, complaints, requests about another
-student, and personal/medical content are enforced in code. The classifier is
-available as `app.inbox.classifier.classify`.
+- **Shortlist quality:** REQ-02 overlap@10 is 0.444. The aggregate output does
+  not identify a root cause; see [`EVAL_REPORT.md`](EVAL_REPORT.md) for the
+  three failure-analysis templates.
+- **Failure evidence:** the three analyses in `EVAL_REPORT.md` are still
+  placeholders. Raw `traces/*.jsonl` are generated at runtime and gitignored.
+  Selected, exact excerpts are intended to be committed under
+  `traces/excerpts/` for auditability, but no failure excerpts are committed
+  yet; the available trace records do not contain enough input/outcome detail
+  to create them without inventing evidence.
+- **Extraction-to-eligibility integration:** the extraction runner returns
+  typed profiles and writes `review_queue.jsonl`; it does not ingest those
+  profiles into DuckDB. The API currently loads `candidates.csv` directly.
+- **Inbox API:** rule-first classification and ambiguous-only LLM fallback
+  exist in `app.inbox.classifier`, but there is no inbox HTTP endpoint.
+- **User eval cases:** `evals/cases/user/cases.json` contains draft cases, but
+  `make eval` does not execute that file; the release evaluation uses labelled
+  dev data and the injection suite.
+- **Project documentation:** `ASSUMPTIONS.md` and `AI_USAGE.md` are
+  fill-in templates and still need owner-authored content.
+- **Live model/deployment evidence:** the default MockLLM path is verified;
+  no live Gemini request or hosted deployment is recorded.
 
 ## Run locally
 
-Requires Python 3.11 or newer. From the repository root, create and activate a
-virtual environment, install the runtime dependencies, and start the API:
+Requires Python 3.11 or newer. From a clean checkout with Python installed,
+the minimal setup is:
 
 ```sh
 python -m venv .venv
@@ -53,25 +127,37 @@ python -m pip install -r requirements.txt
 uvicorn app.api:app --reload
 ```
 
-The app defaults to MockLLM when `GEMINI_API_KEY` is absent, so both
-`GET /health` and `POST /shortlist` work without credentials. For Gemini, copy
-`.env.example` to `.env`, set `LLM_BACKEND=gemini` and `GEMINI_API_KEY`, then run
-`uvicorn --env-file .env app.api:app --reload`.
+No Gemini key is needed for local startup; MockLLM is the default when
+`GEMINI_API_KEY` is absent. Check `http://127.0.0.1:8000/health` for the
+active model and mock status. The API serves `/health` and `/shortlist`.
 
-Check `http://127.0.0.1:8000/health`; the response identifies the active model
-and whether it is a mock. The same API can be started in a container:
+To opt into Gemini, copy `.env.example` to `.env`, set `LLM_BACKEND=gemini` and
+`GEMINI_API_KEY`, then start with:
+
+```sh
+uvicorn --env-file .env app.api:app --reload
+```
+
+Optional container run:
 
 ```sh
 docker build -t antbox-shortlist .
 docker run --rm -p 8000:8000 antbox-shortlist
 ```
 
-## Metric notes
+## Evaluation metric notes
 
-- `overlap_at_10` is the specified intersection of predicted and labelled
-  candidate IDs divided by the number of labelled IDs.
-- Groundedness is the fraction of cited reasons that have both an exact source
-  match and token-supported claims. A response with no cited reasons scores
-  zero, not a vacuous pass.
-- Costs are summed from the current run's trace files; MockLLM records zero.
-- Inbox handoff precision and recall are computed only when inbox labels exist.
+- `overlap_at_10` is the intersection of predicted and labelled candidate IDs
+  divided by the number of labelled IDs.
+- Groundedness requires an exact source-span match and token-supported claims.
+  A response with no cited reasons scores zero, not a vacuous pass.
+- MockLLM records zero cost. Evaluation cost is summed from run traces.
+- Inbox handoff precision and recall are computed when inbox labels are present.
+
+## Traces and audit excerpts
+
+API and evaluation runs generate raw JSONL trace files in `traces/` at runtime.
+Raw `traces/*.jsonl` files are gitignored. Commit only exact, selected records
+to `traces/excerpts/` when they support a real failure analysis, and reference
+the excerpt and source run ID in `EVAL_REPORT.md`. Do not fabricate or alter
+trace records.

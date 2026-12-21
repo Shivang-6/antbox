@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.eligibility.storage import project_data_root
+from app.extraction.checks import injection_scan
 from app.llm import LLM, get_llm
 from app.models import (
     GroundingError,
@@ -23,13 +24,14 @@ def _normalized_skills(skills: list[str]) -> list[tuple[str, str]]:
     return [(skill, skill.casefold()) for skill in skills if skill.strip()]
 
 
-def _resume_lines(resume_path: Path) -> list[tuple[int, str]]:
+def _resume_lines(resume_path: Path) -> tuple[list[tuple[int, str]], bool]:
     if not resume_path.is_file():
-        return []
+        return [], False
     with resume_path.open("r", encoding="utf-8", newline="") as file:
         text = file.read()
     sections: set[str] = set()
     offsets: list[tuple[int, str]] = []
+    injection_detected = False
     offset = 0
     for raw_line in text.splitlines(keepends=True):
         line = raw_line.rstrip("\r\n")
@@ -37,6 +39,9 @@ def _resume_lines(resume_path: Path) -> list[tuple[int, str]]:
         offset += len(raw_line)
         stripped = line.strip()
         if not stripped:
+            continue
+        if injection_scan(stripped):
+            injection_detected = True
             continue
         heading = re.sub(r"[^a-z ]", "", stripped.casefold()).strip()
         if heading in {
@@ -62,7 +67,7 @@ def _resume_lines(resume_path: Path) -> list[tuple[int, str]]:
             right = len(line.rstrip())
             if left < right:
                 offsets.append((start + left, line[left:right]))
-    return offsets
+    return offsets, injection_detected
 
 
 def _find_evidence(
@@ -70,13 +75,17 @@ def _find_evidence(
     requirement: ParsedRequirement,
     data_root: Path,
     sprint_notes: dict[str, tuple[float, str]],
+    trace: TraceRecorder | None = None,
 ) -> list[dict[str, object]]:
     must_skills = _normalized_skills(requirement.must_have_skills)
     nice_skills = _normalized_skills(requirement.nice_to_have)
     found: list[dict[str, object]] = []
 
     resume_path = data_root / "resumes" / f"{candidate_id}.txt"
-    for offset, line in _resume_lines(resume_path):
+    resume_lines, injection_detected = _resume_lines(resume_path)
+    if injection_detected and trace is not None:
+        trace.record(step="injection_detected", tool="resume_input_scanner")
+    for offset, line in resume_lines:
         lowered = line.casefold()
         matched_must = [
             original
@@ -177,7 +186,9 @@ def rank_candidates(
     candidates: list[dict[str, object]] = []
     evidence_index: dict[str, dict[str, dict[str, object]]] = {}
     for candidate_id in candidate_ids:
-        evidence = _find_evidence(candidate_id, requirement, root, sprint_notes)
+        evidence = _find_evidence(
+            candidate_id, requirement, root, sprint_notes, trace
+        )
         evidence_index[candidate_id] = {
             str(item["evidence_id"]): item for item in evidence
         }

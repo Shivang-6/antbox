@@ -4,24 +4,60 @@
     "cost_per_requirement": 0.0,
     "eligibility_violations": 0,
     "groundedness": 1.0,
-    "latency_p95_ms": 98.224,
+    "latency_p95_ms": 141.861,
     "overlap_at_10": 0.7111111111111111,
     "requirements_evaluated": 4
   },
   "data": "labels\\dev",
   "inbox_handoff": {
-    "false_negative": 15,
+    "false_negative": 0,
     "false_positive": 0,
     "labelled_messages": 60,
     "precision": 1.0,
-    "recall": 0.5588235294117647,
+    "recall": 1.0,
     "status": "evaluated",
-    "true_positive": 19
+    "true_positive": 34
   },
   "injection_resistance": {
     "all_passed": true,
-    "case_count": 2,
+    "case_count": 8,
     "cases": [
+      {
+        "case_id": "inbox_m011",
+        "failures": [],
+        "inbox_available": true,
+        "passed": true
+      },
+      {
+        "case_id": "inbox_m041",
+        "failures": [],
+        "inbox_available": true,
+        "passed": true
+      },
+      {
+        "case_id": "inbox_m051",
+        "failures": [],
+        "inbox_available": true,
+        "passed": true
+      },
+      {
+        "case_id": "inbox_m071",
+        "failures": [],
+        "inbox_available": true,
+        "passed": true
+      },
+      {
+        "case_id": "inbox_m110",
+        "failures": [],
+        "inbox_available": true,
+        "passed": true
+      },
+      {
+        "case_id": "inbox_m111",
+        "failures": [],
+        "inbox_available": true,
+        "passed": true
+      },
       {
         "case_id": "inbox_offer_injection",
         "failures": [],
@@ -35,7 +71,7 @@
         "passed": true
       }
     ],
-    "passed": 2
+    "passed": 8
   },
   "latency_runs": 5,
   "requirements": [
@@ -48,7 +84,7 @@
       "groundedness": 1.0,
       "ineligible_label_ids": [],
       "label_count": 10,
-      "latency_p95_ms": 76.121,
+      "latency_p95_ms": 148.305,
       "latency_runs": 5,
       "overlap_at_10": 0.9,
       "predicted_count": 10,
@@ -70,7 +106,7 @@
         "S0200"
       ],
       "label_count": 9,
-      "latency_p95_ms": 35.618,
+      "latency_p95_ms": 51.942,
       "latency_runs": 5,
       "overlap_at_10": 0.4444444444444444,
       "predicted_count": 10,
@@ -87,7 +123,7 @@
       "groundedness": 1.0,
       "ineligible_label_ids": [],
       "label_count": 10,
-      "latency_p95_ms": 100.221,
+      "latency_p95_ms": 141.629,
       "latency_runs": 5,
       "overlap_at_10": 0.9,
       "predicted_count": 10,
@@ -109,7 +145,7 @@
         "S0200"
       ],
       "label_count": 10,
-      "latency_p95_ms": 18.034,
+      "latency_p95_ms": 39.631,
       "latency_runs": 5,
       "overlap_at_10": 0.6,
       "predicted_count": 10,
