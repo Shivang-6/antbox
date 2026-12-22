@@ -94,20 +94,20 @@ run count.
 - **Shortlist quality:** REQ-02 overlap@10 is 0.444. The aggregate output does
   not identify a root cause; see [`EVAL_REPORT.md`](EVAL_REPORT.md) for the
   three failure-analysis templates.
-- **Failure evidence:** the three analyses in `EVAL_REPORT.md` are still
-  placeholders. New traces include input IDs, predictions, and expected
-  values; older traces do not. Raw `traces/*.jsonl` are generated at runtime
-  and gitignored. Selected, exact excerpts are intended to be committed under
-  `traces/excerpts/`, but no failure excerpts are committed yet.
+- **Failure evidence:** `EVAL_REPORT.md` currently documents Failure 1 only;
+  analyses for Failures 2 and 3 remain incomplete. `failure_1.jsonl` and
+  `failure_3.jsonl` under `traces/excerpts/` contain evaluation trace records;
+  `failure_2.jsonl` notes that the pre-fix inbox run was not retained. Raw
+  `traces/*.jsonl` are generated at runtime and gitignored.
 - **Extraction-to-eligibility integration:** the extraction runner returns
   typed profiles and writes `review_queue.jsonl`; it does not ingest those
   profiles into DuckDB. The API currently loads `candidates.csv` directly.
 - **Inbox API:** rule-first classification and ambiguous-only LLM fallback
   exist in `app.inbox.classifier`, but there is no inbox HTTP endpoint.
 - **User eval cases:** `make eval` executes all 30 cases in
-  `evals/cases/user/cases.json` and gates on failures. The latest recorded run
-passed 23 and failed 7; per-case details and expected properties are in evals/eval_results.json.
-  `evals/eval_results.json`.
+  `evals/cases/user/cases.json` and gates on failures. The latest run passed
+  30/30. Boundary eligibility is checked with isolated in-memory fixtures;
+  per-case details are in `evals/eval_results.json`.
 - **Live model/deployment evidence:** the default MockLLM path is verified;
   no live Gemini request or hosted deployment is recorded.
 
@@ -123,6 +123,7 @@ python -m venv .venv
 # macOS/Linux:
 source .venv/bin/activate
 python -m pip install -r requirements.txt
+python -m pip install pytest httpx    # for the deterministic tests
 uvicorn app.api:app --reload
 ```
 

@@ -11,6 +11,7 @@ import tempfile
 import time
 import uuid
 from collections import defaultdict
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from statistics import mean
@@ -583,6 +584,57 @@ def _candidate_ids_at_boundary(
     return matching_ids
 
 
+def _boundary_candidate_is_eligible(
+    requirement: ParsedRequirement, boundary: str
+) -> bool:
+    batches = (
+        requirement.batch
+        if isinstance(requirement.batch, list)
+        else ([requirement.batch] if requirement.batch is not None else [])
+    )
+    candidate_batch = batches[0] if batches else 2028
+    candidate_cgpa = (
+        requirement.cgpa_cutoff
+        if requirement.cgpa_cutoff is not None
+        else Decimal("8.0")
+    )
+    candidate_city = (
+        requirement.allowed_cities[0]
+        if requirement.location == "on-site" and requirement.allowed_cities
+        else "Pune"
+    )
+    candidate_available_from = requirement.start_date or date(2027, 1, 1)
+
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute(
+            """
+            CREATE TABLE candidates (
+                candidate_id VARCHAR,
+                batch INTEGER,
+                cgpa DECIMAL(4, 2),
+                city VARCHAR,
+                available_from DATE
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO candidates VALUES (?, ?, ?, ?, ?)",
+            [
+                f"__boundary_{boundary}__",
+                candidate_batch,
+                candidate_cgpa,
+                candidate_city,
+                candidate_available_from,
+            ],
+        )
+        boundary_ids = _candidate_ids_at_boundary(conn, requirement, boundary)
+        eligible_ids = set(apply_hard_filters(requirement, conn))
+        return bool(boundary_ids) and boundary_ids.issubset(eligible_ids)
+    finally:
+        conn.close()
+
+
 def _eligible_city_count(conn: Any, candidate_ids: list[str]) -> int:
     if not candidate_ids:
         return 0
@@ -738,14 +790,16 @@ def _run_user_cases(
                     "parsed_requirement": requirement.model_dump(mode="json"),
                 }
                 if clarification_required:
-                    exact_cgpa_candidates: set[str] = set()
-                    exact_availability_candidates: set[str] = set()
+                    cgpa_equal_to_cutoff_is_eligible = False
+                    availability_on_start_date_is_eligible = False
                 else:
-                    exact_cgpa_candidates = _candidate_ids_at_boundary(
-                        conn, requirement, "cgpa"
+                    cgpa_equal_to_cutoff_is_eligible = (
+                        _boundary_candidate_is_eligible(requirement, "cgpa")
                     )
-                    exact_availability_candidates = _candidate_ids_at_boundary(
-                        conn, requirement, "availability"
+                    availability_on_start_date_is_eligible = (
+                        _boundary_candidate_is_eligible(
+                            requirement, "availability"
+                        )
                     )
                 parsed_batches = (
                     set(requirement.batch)
@@ -765,11 +819,6 @@ def _run_user_cases(
                         and requirement.cgpa_cutoff is not None
                         and requirement.location is not None
                         and requirement.start_date is not None
-                        and bool(requirement.must_have_skills)
-                        and any(
-                            skill.casefold() == "sql"
-                            for skill in requirement.must_have_skills
-                        )
                     ),
                     "remote_does_not_apply_city_filter": (
                         requirement.location == "remote"
@@ -777,12 +826,10 @@ def _run_user_cases(
                         and _eligible_city_count(conn, eligible_ids) > 1
                     ),
                     "cgpa_equal_to_cutoff_is_eligible": (
-                        bool(exact_cgpa_candidates)
-                        and exact_cgpa_candidates.issubset(set(eligible_ids))
+                        cgpa_equal_to_cutoff_is_eligible
                     ),
                     "availability_on_start_date_is_eligible": (
-                        bool(exact_availability_candidates)
-                        and exact_availability_candidates.issubset(set(eligible_ids))
+                        availability_on_start_date_is_eligible
                     ),
                     "quoted_text_is_not_active_requirement": (
                         requirement.batch == 2028

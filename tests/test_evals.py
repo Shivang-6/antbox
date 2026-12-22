@@ -353,3 +353,83 @@ def test_user_case_runner_executes_requirement_and_inbox_inputs(
     assert result["passed"] == 2
     assert result["failed"] == 0
     assert all(case["passed"] for case in result["cases"])
+
+
+def test_hard_constraints_property_does_not_require_unspecified_sql(
+    tmp_path, monkeypatch
+):
+    import duckdb
+    import evals.run_eval as run_eval
+
+    cases = [
+        {
+            "case_id": "inclusive-cgpa-boundary",
+            "input": {
+                "requirement_text": (
+                    "2028 batch. CGPA 7.5 or above. Remote. "
+                    "Start 11 January 2027."
+                ),
+                "requirement_format": "txt",
+            },
+            "expected_property": {
+                "hard_constraints_parsed": True,
+                "cgpa_equal_to_cutoff_is_eligible": True,
+            },
+        },
+        {
+            "case_id": "availability-boundary",
+            "input": {
+                "requirement_text": (
+                    "2028 batch. CGPA 7.0. Remote. "
+                    "Available by 18 January 2027."
+                ),
+                "requirement_format": "txt",
+            },
+            "expected_property": {
+                "hard_constraints_parsed": True,
+                "availability_on_start_date_is_eligible": True,
+            },
+        },
+    ]
+    cases_path = tmp_path / "cases.json"
+    cases_path.write_text(json.dumps(cases), encoding="utf-8")
+    conn = duckdb.connect(":memory:")
+    conn.execute(
+        """
+        CREATE TABLE candidates (
+            candidate_id VARCHAR,
+            batch INTEGER,
+            cgpa DECIMAL(4, 2),
+            city VARCHAR,
+            available_from DATE
+        )
+        """
+    )
+    monkeypatch.setattr(
+        run_eval,
+        "shortlist_candidates",
+        lambda *_args, **_kwargs: [],
+    )
+
+    result = run_eval._run_user_cases(conn, tmp_path, cases_path)
+
+    assert result["passed"] == 2
+    for case in result["cases"]:
+        parsed = case["predicted"]["parsed_requirement"]
+        assert parsed["batch"] == 2028
+        assert parsed["location"] == "remote"
+        assert parsed["must_have_skills"] == []
+        assert case["observed_properties"]["hard_constraints_parsed"] is True
+    assert result["cases"][0]["predicted"]["parsed_requirement"][
+        "cgpa_cutoff"
+    ] == "7.5"
+    assert result["cases"][0]["predicted"]["parsed_requirement"][
+        "start_date"
+    ] == "2027-01-11"
+    assert result["cases"][1]["predicted"]["parsed_requirement"][
+        "cgpa_cutoff"
+    ] == "7.0"
+    assert result["cases"][1]["predicted"]["parsed_requirement"][
+        "start_date"
+    ] == "2027-01-18"
+    conn.close()

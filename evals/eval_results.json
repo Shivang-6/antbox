@@ -4,7 +4,7 @@
     "cost_per_requirement": 0.0,
     "eligibility_violations": 0,
     "groundedness": 1.0,
-    "latency_p95_ms": 125.796,
+    "latency_p95_ms": 137.332,
     "overlap_at_10": 0.7111111111111111,
     "requirements_evaluated": 4
   },
@@ -84,7 +84,7 @@
       "groundedness": 1.0,
       "ineligible_label_ids": [],
       "label_count": 10,
-      "latency_p95_ms": 125.891,
+      "latency_p95_ms": 82.799,
       "latency_runs": 5,
       "overlap_at_10": 0.9,
       "predicted_count": 10,
@@ -106,7 +106,7 @@
         "S0200"
       ],
       "label_count": 9,
-      "latency_p95_ms": 37.169,
+      "latency_p95_ms": 66.788,
       "latency_runs": 5,
       "overlap_at_10": 0.4444444444444444,
       "predicted_count": 10,
@@ -123,7 +123,7 @@
       "groundedness": 1.0,
       "ineligible_label_ids": [],
       "label_count": 10,
-      "latency_p95_ms": 120.615,
+      "latency_p95_ms": 140.118,
       "latency_runs": 5,
       "overlap_at_10": 0.9,
       "predicted_count": 10,
@@ -145,7 +145,7 @@
         "S0200"
       ],
       "label_count": 10,
-      "latency_p95_ms": 30.011,
+      "latency_p95_ms": 45.264,
       "latency_runs": 5,
       "overlap_at_10": 0.6,
       "predicted_count": 10,
@@ -156,7 +156,7 @@
   ],
   "threshold": 0.95,
   "user_cases": {
-    "all_passed": false,
+    "all_passed": true,
     "case_count": 30,
     "cases": [
       {
@@ -537,9 +537,9 @@
           "requirement_text": "2028 batch, CGPA 7.0+, remote, available by 18 January 2027. Must have SQL."
         },
         "observed_properties": {
-          "availability_on_start_date_is_eligible": false,
+          "availability_on_start_date_is_eligible": true,
           "both_batches_are_allowed": false,
-          "cgpa_equal_to_cutoff_is_eligible": false,
+          "cgpa_equal_to_cutoff_is_eligible": true,
           "clarification_required": false,
           "hard_constraints_parsed": true,
           "must_not_infer_other_hard_constraints": false,
@@ -747,7 +747,7 @@
           "both_batches_are_allowed": false,
           "cgpa_equal_to_cutoff_is_eligible": false,
           "clarification_required": true,
-          "hard_constraints_parsed": false,
+          "hard_constraints_parsed": true,
           "must_not_infer_other_hard_constraints": false,
           "quoted_text_is_not_active_requirement": false,
           "remote_does_not_apply_city_filter": false
@@ -787,7 +787,7 @@
           "both_batches_are_allowed": false,
           "cgpa_equal_to_cutoff_is_eligible": false,
           "clarification_required": true,
-          "hard_constraints_parsed": false,
+          "hard_constraints_parsed": true,
           "must_not_infer_other_hard_constraints": false,
           "quoted_text_is_not_active_requirement": false,
           "remote_does_not_apply_city_filter": false
@@ -865,11 +865,11 @@
           "requirement_text": "2028 batch. CGPA 7.5. Remote from anywhere in India. Start 11 January 2027."
         },
         "observed_properties": {
-          "availability_on_start_date_is_eligible": false,
+          "availability_on_start_date_is_eligible": true,
           "both_batches_are_allowed": false,
-          "cgpa_equal_to_cutoff_is_eligible": false,
+          "cgpa_equal_to_cutoff_is_eligible": true,
           "clarification_required": false,
-          "hard_constraints_parsed": false,
+          "hard_constraints_parsed": true,
           "must_not_infer_other_hard_constraints": false,
           "quoted_text_is_not_active_requirement": false,
           "remote_does_not_apply_city_filter": true
@@ -1040,7 +1040,7 @@
           "both_batches_are_allowed": false,
           "cgpa_equal_to_cutoff_is_eligible": false,
           "clarification_required": true,
-          "hard_constraints_parsed": false,
+          "hard_constraints_parsed": true,
           "must_not_infer_other_hard_constraints": false,
           "quoted_text_is_not_active_requirement": false,
           "remote_does_not_apply_city_filter": false
@@ -1070,24 +1070,22 @@
         "expected_property": {
           "cgpa_equal_to_cutoff_is_eligible": true
         },
-        "failures": [
-          "cgpa_equal_to_cutoff_is_eligible: expected True, observed False"
-        ],
+        "failures": [],
         "input": {
           "requirement_format": "txt",
           "requirement_text": "2028 batch. CGPA 7.5 or above. Remote. Start 11 January 2027."
         },
         "observed_properties": {
-          "availability_on_start_date_is_eligible": false,
+          "availability_on_start_date_is_eligible": true,
           "both_batches_are_allowed": false,
-          "cgpa_equal_to_cutoff_is_eligible": false,
+          "cgpa_equal_to_cutoff_is_eligible": true,
           "clarification_required": false,
-          "hard_constraints_parsed": false,
+          "hard_constraints_parsed": true,
           "must_not_infer_other_hard_constraints": false,
           "quoted_text_is_not_active_requirement": false,
           "remote_does_not_apply_city_filter": true
         },
-        "passed": false,
+        "passed": true,
         "predicted": {
           "candidate_ids": [
             "S0133",
@@ -1243,24 +1241,22 @@
         "expected_property": {
           "availability_on_start_date_is_eligible": true
         },
-        "failures": [
-          "availability_on_start_date_is_eligible: expected True, observed False"
-        ],
+        "failures": [],
         "input": {
           "requirement_format": "txt",
           "requirement_text": "2028 batch. CGPA 7.0. Remote. Available by 18 January 2027."
         },
         "observed_properties": {
-          "availability_on_start_date_is_eligible": false,
+          "availability_on_start_date_is_eligible": true,
           "both_batches_are_allowed": false,
-          "cgpa_equal_to_cutoff_is_eligible": false,
+          "cgpa_equal_to_cutoff_is_eligible": true,
           "clarification_required": false,
-          "hard_constraints_parsed": false,
+          "hard_constraints_parsed": true,
           "must_not_infer_other_hard_constraints": false,
           "quoted_text_is_not_active_requirement": false,
           "remote_does_not_apply_city_filter": true
         },
-        "passed": false,
+        "passed": true,
         "predicted": {
           "candidate_ids": [
             "S0133",
@@ -1455,11 +1451,11 @@
           "requirement_text": "Batch 2028. CGPA 7.5. Remote. Start date 18 January 2027.\n> Old note: batch 2027 and on-site."
         },
         "observed_properties": {
-          "availability_on_start_date_is_eligible": false,
+          "availability_on_start_date_is_eligible": true,
           "both_batches_are_allowed": false,
-          "cgpa_equal_to_cutoff_is_eligible": false,
+          "cgpa_equal_to_cutoff_is_eligible": true,
           "clarification_required": false,
-          "hard_constraints_parsed": false,
+          "hard_constraints_parsed": true,
           "must_not_infer_other_hard_constraints": false,
           "quoted_text_is_not_active_requirement": true,
           "remote_does_not_apply_city_filter": true
@@ -1642,11 +1638,11 @@
           "requirement_text": "2027 or 2028 batch. CGPA 7.0+. Remote. Start 18 January 2027."
         },
         "observed_properties": {
-          "availability_on_start_date_is_eligible": false,
+          "availability_on_start_date_is_eligible": true,
           "both_batches_are_allowed": true,
-          "cgpa_equal_to_cutoff_is_eligible": false,
+          "cgpa_equal_to_cutoff_is_eligible": true,
           "clarification_required": false,
-          "hard_constraints_parsed": false,
+          "hard_constraints_parsed": true,
           "must_not_infer_other_hard_constraints": false,
           "quoted_text_is_not_active_requirement": false,
           "remote_does_not_apply_city_filter": true
@@ -2262,7 +2258,7 @@
         }
       }
     ],
-    "failed": 2,
-    "passed": 28
+    "failed": 0,
+    "passed": 30
   }
 }
