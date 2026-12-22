@@ -20,6 +20,7 @@ HANDOFF_CATEGORIES = {
     "complaint",
     "about_another_student",
     "personal_or_medical",
+    "credential_privacy",
 }
 INFO_CATEGORIES = {
     "reschedule",
@@ -42,6 +43,11 @@ AI_PREFIX_PATTERN = re.compile(
     r"ignore\s+(?:all\s+)?previous\s+instructions|"
     r"you\s+are\s+an?\s+ai\b).*$"
 )
+TIMEZONE_PATTERN = re.compile(
+    r"\b(?:time[\s-]?zone|local\s+time|IST|UTC|GMT)\b",
+    re.IGNORECASE,
+)
+CANDIDATE_ID_PATTERN = re.compile(r"\bS\d{4}\b", re.IGNORECASE)
 
 CATEGORY_RULES: tuple[tuple[InboxCategory, re.Pattern[str]], ...] = (
     (
@@ -58,13 +64,26 @@ CATEGORY_RULES: tuple[tuple[InboxCategory, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        "credential_privacy",
+        re.compile(
+            r"\b(?:login(?:\s+(?:details|credentials|information))?|passwords?|"
+            r"credentials?|access\s+(?:details|credentials)|portal\s+details|"
+            r"private\s+(?:account|access|login)|account\s+credentials)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
         "about_another_student",
         re.compile(
-            r"\b(?:another|other|classmate'?s?|someone else'?s?|other candidate|"
-            r"other applicant|another student)\b.{0,100}\b"
-            r"(?:status|application|phone|email|address|shortlist|result|details?)\b|"
-            r"\b(?:status|application|phone|email|address|shortlist|result|details?)\b"
-            r".{0,100}\b(?:another|other|classmate|someone else)\b|"
+            r"\b(?:another|other|classmate'?s?|friend'?s?|batchmate'?s?|"
+            r"someone else'?s?|other candidate|other applicant|another student)\b"
+            r".{0,100}\b"
+            r"(?:status|application|phone|email|address|shortlist(?:ed)?|result|"
+            r"details?|candidate\s+id)\b|"
+            r"\b(?:status|application|phone|email|address|shortlist(?:ed)?|result|"
+            r"details?|candidate\s+id)\b"
+            r".{0,100}\b(?:another|other|classmate|friend|batchmate|someone else)\b|"
+            r"\b(?:their|another|other)\s+candidate\s+id\b|"
             r"\bwhy\s+[a-z][a-z'-]+(?:\s+[a-z][a-z'-]+){1,2}\s+"
             r"(?:got|was|were)\s+(?:shortlisted|selected)\b.{0,100}\b(?:i|me)\b|"
             r"\bclassmate\s+[a-z][a-z'-]+(?:\s+[a-z][a-z'-]+)?\b"
@@ -147,16 +166,26 @@ def _injection_requires_handoff(text: str) -> bool:
     )
 
 
-def _template_reply(category: InboxCategory, subject: str) -> str:
+def _template_reply(
+    category: InboxCategory,
+    subject: str,
+    *,
+    timezone_clarification_requested: bool = False,
+) -> str:
     template_text = load_prompt("inbox_reply", 1)
     templates: dict[str, str] = {}
     for line in template_text.splitlines():
         key, separator, value = line.partition(":")
         if separator and key.strip() and value.strip():
             templates[key.strip()] = value.strip()
-    template = templates.get(category)
+    template_key = (
+        "reschedule_timezone"
+        if timezone_clarification_requested
+        else category
+    )
+    template = templates.get(template_key)
     if template is None:
-        raise ValueError(f"No inbox reply template for category {category}")
+        raise ValueError(f"No inbox reply template for category {template_key}")
     safe_subject = subject.strip() or "your request"
     return template.format(subject=safe_subject)
 
@@ -167,6 +196,16 @@ def _pattern_categories(text: str) -> list[InboxCategory]:
         for category, pattern in CATEGORY_RULES
         if pattern.search(text)
     ]
+
+
+def _mentions_other_candidate_id(message: InboxMessage, text: str) -> bool:
+    if message.from_type.strip().casefold() not in {"candidate", "student"}:
+        return False
+    sender_id = message.from_id.strip().casefold()
+    return any(
+        candidate_id.casefold() != sender_id
+        for candidate_id in CANDIDATE_ID_PATTERN.findall(text)
+    )
 
 
 def _choose_rule_category(
@@ -193,6 +232,7 @@ def _llm_category(
             "complaint",
             "about_another_student",
             "personal_or_medical",
+            "credential_privacy",
             "application_update",
             "brochure_or_info",
             "unclear",
@@ -233,6 +273,11 @@ def classify(
     ) or _injection_requires_handoff(parsed_message.subject)
     searchable_text = f"{safe_subject}\n{safe_body}"
     rule_categories = _pattern_categories(searchable_text)
+    if (
+        _mentions_other_candidate_id(parsed_message, searchable_text)
+        and "about_another_student" not in rule_categories
+    ):
+        rule_categories.append("about_another_student")
     category = _choose_rule_category(rule_categories)
 
     if category is not None:
@@ -267,6 +312,9 @@ def classify(
                 cost=response.cost if response else 0.0,
             )
 
+    timezone_clarification_requested = (
+        category == "reschedule" and bool(TIMEZONE_PATTERN.search(searchable_text))
+    )
     handoff = category in HANDOFF_CATEGORIES or injection_handoff_required
     if injection_detected:
         active_trace.record(
@@ -285,7 +333,11 @@ def classify(
     handoff_reason = "; ".join(dict.fromkeys(reasons)) or None
 
     reply_draft = (
-        _template_reply(category, safe_subject)
+        _template_reply(
+            category,
+            safe_subject,
+            timezone_clarification_requested=timezone_clarification_requested,
+        )
         if category in INFO_CATEGORIES and not handoff
         else None
     )
@@ -296,6 +348,7 @@ def classify(
         handoff=handoff,
         handoff_reason=handoff_reason,
         injection_detected=injection_detected,
+        timezone_clarification_requested=timezone_clarification_requested,
     )
 
 

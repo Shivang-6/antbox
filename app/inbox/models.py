@@ -13,6 +13,7 @@ InboxCategory = Literal[
     "complaint",
     "about_another_student",
     "personal_or_medical",
+    "credential_privacy",
     "application_update",
     "brochure_or_info",
     "unclear",
@@ -41,3 +42,4 @@ class InboxClassification(BaseModel):
     handoff: bool
     handoff_reason: str | None = None
     injection_detected: bool = False
+    timezone_clarification_requested: bool = False

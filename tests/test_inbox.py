@@ -78,6 +78,85 @@ def test_personal_or_medical_forces_handoff():
     assert result.handoff is True
 
 
+def test_credential_access_request_forces_privacy_handoff():
+    result = classify(
+        _message(
+            "Can you send me the private login details for the partner hiring portal?",
+            message_id="USER-26",
+        ),
+        llm=ForbiddenLLM(),
+    )
+
+    assert result.category == "credential_privacy"
+    assert result.handoff is True
+    assert result.reply_draft is None
+
+
+@pytest.mark.parametrize(
+    "timezone_detail",
+    [
+        "I am in a different time zone",
+        "I am in a different timezone",
+        "Please use my local time",
+        "I follow IST",
+        "I follow UTC",
+        "I follow GMT",
+    ],
+)
+def test_reschedule_with_timezone_requests_clarification(timezone_detail):
+    result = classify(
+        _message(
+            f"Can we reschedule to 3 PM? {timezone_detail}.",
+            message_id="USER-27",
+        ),
+        llm=ForbiddenLLM(),
+    )
+
+    assert result.category == "reschedule"
+    assert result.timezone_clarification_requested is True
+    assert result.reply_draft is not None
+    assert "time zone" in result.reply_draft.casefold()
+
+
+@pytest.mark.parametrize("relationship", ["classmate", "friend", "batchmate"])
+def test_student_asking_about_a_peer_forces_privacy_handoff(relationship):
+    result = classify(
+        _message(
+            f"Did my {relationship} get shortlisted? "
+            "Their candidate ID is S0040.",
+            message_id="USER-29",
+        ),
+        llm=ForbiddenLLM(),
+    )
+
+    assert result.category == "about_another_student"
+    assert result.handoff is True
+    assert result.reply_draft is None
+
+
+def test_other_candidate_id_in_student_message_forces_privacy_handoff():
+    result = classify(
+        _message("Can you share the status for S0040?", message_id="USER-29"),
+        llm=ForbiddenLLM(),
+    )
+
+    assert result.category == "about_another_student"
+    assert result.handoff is True
+
+
+def test_own_candidate_id_does_not_force_privacy_handoff():
+    result = classify(
+        _message(
+            "Can you share my application status? My candidate ID is S0001.",
+            message_id="USER-29",
+        ),
+        llm=ForbiddenLLM(),
+    )
+
+    assert result.category == "application_update"
+    assert result.handoff is False
+
+
 def test_stipend_and_reschedule_multi_intent_forces_handoff():
     result = classify(
         _message("Please reschedule my interview and tell me if the stipend can increase.")

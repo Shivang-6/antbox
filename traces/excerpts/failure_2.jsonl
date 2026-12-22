@@ -1,0 +1,1 @@
+{"note": "The pre-fix inbox run was not retained in the trace slice; the 0.559 recall figure is from the pre-fix evals/eval_results.json. The post-fix spot check over 9 messages returns the expected handoff and category values. See EVAL_REPORT.md Failure 2 for the failure description and fix."}

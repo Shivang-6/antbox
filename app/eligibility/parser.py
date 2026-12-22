@@ -37,36 +37,75 @@ def _unquoted_text(text: str, req_format: str) -> str:
     if format_name.lstrip(".") in {"eml", "email"}:
         lines: list[str] = []
         in_quote = False
+        header_quote = False
+        header_quote_has_content = False
+        quote_header_pattern = re.compile(r"^\s*On\b.+\bwrote:\s*$", re.IGNORECASE)
         for line in text.splitlines():
             if line.lstrip().startswith(">"):
                 in_quote = True
-            elif in_quote and (not line.strip() or line.startswith((" ", "\t"))):
+                header_quote_has_content = header_quote or header_quote_has_content
                 continue
-            else:
+            if quote_header_pattern.match(line):
+                in_quote = True
+                header_quote = True
+                header_quote_has_content = False
+                continue
+            if in_quote and not line.strip():
+                if header_quote and header_quote_has_content:
+                    in_quote = False
+                    header_quote = False
+                    header_quote_has_content = False
+                continue
+            if in_quote and (line.startswith((" ", "\t")) or header_quote):
+                header_quote_has_content = True
+                continue
+            if in_quote:
                 in_quote = False
-            if not in_quote:
-                lines.append(line)
+                header_quote = False
+                header_quote_has_content = False
+            lines.append(line)
         return "\n".join(lines)
     return text
 
 
 def _batch_mentions(text: str) -> list[set[int]]:
     mentions: list[set[int]] = []
-    lines = text.splitlines()
-    for index, line in enumerate(lines):
-        if re.search(r"\bbatch(?:es)?\b", line, re.IGNORECASE):
-            context = " ".join(lines[index : index + 2])
-            years = [int(value) for value in re.findall(r"\b20\d{2}\b", context)]
-            if years:
-                mentions.append(set(years))
-    for match in re.finditer(
-        r"\b(20\d{2}(?:\s*(?:,|/|\band\b|\bor\b)\s*20\d{2})+)\s+batch(?:es)?\b",
-        text,
+    year_list = r"20\d{2}(?:\s*(?:,|/|\band\b|\bor\b)\s*20\d{2})*"
+    batch_pattern = re.compile(
+        rf"\b(?P<before>{year_list})\s+batch(?:es)?\b|"
+        rf"\bbatch(?:es)?(?:\s+of)?\s*(?P<after>{year_list})\b",
         re.IGNORECASE,
-    ):
-        mentions.append(
-            {int(value) for value in re.findall(r"\b20\d{2}\b", match.group(1))}
-        )
+    )
+    lines = text.splitlines()
+    explicit_mentions: list[tuple[int, set[int]]] = []
+    for match in batch_pattern.finditer(text):
+        years = match.group("before") or match.group("after")
+        mention = {int(value) for value in re.findall(r"\b20\d{2}\b", years)}
+        mentions.append(mention)
+        line_index = text.count("\n", 0, match.start())
+        explicit_mentions.append((line_index, mention))
+
+    slack_prefix = re.compile(r"^\s*\[\d{1,2}:\d{2}\]\s+[^:]+:\s*")
+    followup_pattern = re.compile(
+        rf"^\s*(?P<years>{year_list})\s*,?\s+cgpa\b",
+        re.IGNORECASE,
+    )
+    for index, line in enumerate(lines):
+        if not re.search(r"\bbatch(?:es)?\b", line, re.IGNORECASE):
+            continue
+        if any(line_index == index for line_index, _ in explicit_mentions):
+            continue
+        for followup_line in lines[index + 1 : index + 3]:
+            content = slack_prefix.sub("", followup_line)
+            match = followup_pattern.search(content)
+            if match:
+                mentions.append(
+                    {
+                        int(value)
+                        for value in re.findall(r"\b20\d{2}\b", match.group("years"))
+                    }
+                )
+                break
     return mentions
 
 
@@ -101,7 +140,8 @@ def _parse_location(text: str) -> tuple[str | None, list[str], bool, bool]:
     remote = bool(
         re.search(
             r"\bremote\b.{0,50}\b(?:fine|ok|okay|allowed|work|from)\b|"
-            r"\b(?:work|working)\s+remote\b",
+            r"\b(?:work|working)\s+remote\b|"
+            r"(?<!not )(?<!no )\bremote\b(?=\s*(?:[,.;:!?]|$))",
             text,
             re.IGNORECASE | re.DOTALL,
         )
@@ -217,6 +257,7 @@ def _section_skills(text: str, kind: str) -> list[str]:
             r"(?is)\bhands-on with\s+(.+?)(?:[.!?\n]|$)",
             r"(?is)\bstrong\s+(.+?)(?:[.!?\n]|$)",
             r"(?im)\bcore (?:skills?|requirements?)\s*:\s*([^\r\n]*)",
+            r"(?is)\bmust\s+have\s+(.+?)(?:[.!?\n]|$)",
         )
     else:
         patterns = (

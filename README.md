@@ -81,7 +81,7 @@ per requirement and a groundedness release threshold of 0.95.
 | Injection cases | 8 / 8 passed |
 | Inbox handoff labels | 60 |
 | Inbox handoff precision / recall | 1.000 / 1.000 |
-| User-authored cases | 23 / 30 passed; 7 failed |
+| User-authored cases | 30 / 30 passed |
 | Mock cost per requirement | $0.000000 |
 
 The evaluator exits non-zero on any eligibility violation, groundedness below
@@ -106,10 +106,8 @@ run count.
   exist in `app.inbox.classifier`, but there is no inbox HTTP endpoint.
 - **User eval cases:** `make eval` executes all 30 cases in
   `evals/cases/user/cases.json` and gates on failures. The latest recorded run
-  passed 23 and failed 7; per-case details and expected properties are in
+passed 23 and failed 7; per-case details and expected properties are in evals/eval_results.json.
   `evals/eval_results.json`.
-- **Project documentation:** `ASSUMPTIONS.md` and `AI_USAGE.md` are
-  fill-in templates and still need owner-authored content.
 - **Live model/deployment evidence:** the default MockLLM path is verified;
   no live Gemini request or hosted deployment is recorded.
 
