@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -68,3 +68,7 @@ class Trace(BaseModel):
     output_tokens: int = 0
     latency_ms: int = 0
     cost: float = 0.0
+    input_id: str | None = None
+    predicted: Any | None = None
+    expected: Any | None = None
+    message_id: str | None = None

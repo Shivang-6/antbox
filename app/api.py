@@ -33,9 +33,7 @@ def _get_connection() -> duckdb.DuckDBPyConnection:
     with _connection_lock:
         if _connection is None:
             root = project_data_root()
-            database_path = root / "data" / "antbox.duckdb"
-            database_path.parent.mkdir(parents=True, exist_ok=True)
-            _connection = duckdb.connect(str(database_path))
+            _connection = duckdb.connect(":memory:")
             load_candidates(_connection, root / "candidates.csv")
         return _connection
 

@@ -70,21 +70,22 @@ per requirement and a groundedness release threshold of 0.95.
 
 | Requirement | Labelled | Overlap@10 | Groundedness | Eligibility violations | p95 latency |
 |---|---:|---:|---:|---:|---:|
-| REQ-01 | 10 | 0.900 | 1.000 | 0 | 148.305 ms |
-| REQ-02 | 9 | 0.444 | 1.000 | 0 | 51.942 ms |
-| REQ-03 | 10 | 0.900 | 1.000 | 0 | 141.629 ms |
-| REQ-05 | 10 | 0.600 | 1.000 | 0 | 39.631 ms |
-| **Aggregate** | **39** | **0.711** | **1.000** | **0** | **141.861 ms** |
+| REQ-01 | 10 | 0.900 | 1.000 | 0 | 129.082 ms |
+| REQ-02 | 9 | 0.444 | 1.000 | 0 | 29.890 ms |
+| REQ-03 | 10 | 0.900 | 1.000 | 0 | 111.163 ms |
+| REQ-05 | 10 | 0.600 | 1.000 | 0 | 20.490 ms |
+| **Aggregate** | **39** | **0.711** | **1.000** | **0** | **111.163 ms** |
 
 | Additional metric | Result |
 |---|---:|
 | Injection cases | 8 / 8 passed |
 | Inbox handoff labels | 60 |
 | Inbox handoff precision / recall | 1.000 / 1.000 |
+| User-authored cases | 23 / 30 passed; 7 failed |
 | Mock cost per requirement | $0.000000 |
 
 The evaluator exits non-zero on any eligibility violation, groundedness below
-the configured threshold, or failed injection case. See
+the configured threshold, failed injection case, or failed user case. See
 [`evals/thresholds.json`](evals/thresholds.json) for the threshold and latency
 run count.
 
@@ -94,19 +95,19 @@ run count.
   not identify a root cause; see [`EVAL_REPORT.md`](EVAL_REPORT.md) for the
   three failure-analysis templates.
 - **Failure evidence:** the three analyses in `EVAL_REPORT.md` are still
-  placeholders. Raw `traces/*.jsonl` are generated at runtime and gitignored.
-  Selected, exact excerpts are intended to be committed under
-  `traces/excerpts/` for auditability, but no failure excerpts are committed
-  yet; the available trace records do not contain enough input/outcome detail
-  to create them without inventing evidence.
+  placeholders. New traces include input IDs, predictions, and expected
+  values; older traces do not. Raw `traces/*.jsonl` are generated at runtime
+  and gitignored. Selected, exact excerpts are intended to be committed under
+  `traces/excerpts/`, but no failure excerpts are committed yet.
 - **Extraction-to-eligibility integration:** the extraction runner returns
   typed profiles and writes `review_queue.jsonl`; it does not ingest those
   profiles into DuckDB. The API currently loads `candidates.csv` directly.
 - **Inbox API:** rule-first classification and ambiguous-only LLM fallback
   exist in `app.inbox.classifier`, but there is no inbox HTTP endpoint.
-- **User eval cases:** `evals/cases/user/cases.json` contains draft cases, but
-  `make eval` does not execute that file; the release evaluation uses labelled
-  dev data and the injection suite.
+- **User eval cases:** `make eval` executes all 30 cases in
+  `evals/cases/user/cases.json` and gates on failures. The latest recorded run
+  passed 23 and failed 7; per-case details and expected properties are in
+  `evals/eval_results.json`.
 - **Project documentation:** `ASSUMPTIONS.md` and `AI_USAGE.md` are
   fill-in templates and still need owner-authored content.
 - **Live model/deployment evidence:** the default MockLLM path is verified;

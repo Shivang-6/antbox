@@ -7,9 +7,11 @@ import math
 import os
 import re
 import sys
+import tempfile
 import time
 import uuid
 from collections import defaultdict
+from decimal import Decimal
 from pathlib import Path
 from statistics import mean
 from typing import Any
@@ -27,8 +29,9 @@ from app.eligibility import (
     parse_requirement,
 )
 from app.eligibility.storage import project_data_root
-from app.models import ShortlistEntry
-from app.shortlist.service import shortlist_candidates
+from app.models import ParsedRequirement, ShortlistEntry
+from app.shortlist.ranking import _resume_lines
+from app.shortlist.service import clarify, shortlist_candidates
 from app.tracing import TraceRecorder
 
 
@@ -157,11 +160,13 @@ def _gate_failed(
     groundedness: float,
     threshold: float,
     injection_passed: bool,
+    user_cases_failed: int = 0,
 ) -> bool:
     return (
         eligibility_violations > 0
         or groundedness < threshold
         or not injection_passed
+        or user_cases_failed > 0
     )
 
 
@@ -205,6 +210,13 @@ def _run_requirement(
                 step="requirement_parsing",
                 tool="deterministic_parser",
             )
+        trace.record(
+            step="shortlist_evaluation",
+            tool="eval_runner",
+            input_id=requirement_id,
+            predicted=[entry.candidate_id for entry in entries],
+            expected=labelled_ids,
+        )
         latencies.append((time.perf_counter() - started) * 1000)
         if not predicted_ids:
             predicted_ids = [entry.candidate_id for entry in entries]
@@ -299,7 +311,16 @@ def _inbox_handoff_eval(
         if expected_value is None:
             raise ValueError("Inbox labels must include handoff or must_handoff")
         expected = expected_value.strip().casefold() in {"true", "1", "yes"}
-        result = _classify_inbox(messages[message_id])
+        trace = TraceRecorder(str(uuid.uuid4()), root / "traces")
+        result = _classify_inbox(messages[message_id], trace=trace)
+        trace.record(
+            step="inbox_evaluation",
+            tool="eval_runner",
+            input_id=message_id,
+            predicted=result,
+            expected=label,
+            message_id=message_id,
+        )
         predicted_value = result.get("must_handoff", result.get("handoff"))
         if not isinstance(predicted_value, bool):
             raise ValueError(
@@ -518,11 +539,348 @@ def _run_injection_cases(
     }
 
 
+def _candidate_ids_at_boundary(
+    conn: Any, requirement: ParsedRequirement, boundary: str
+) -> set[str]:
+    if boundary not in {"cgpa", "availability"}:
+        raise ValueError(f"Unsupported eligibility boundary: {boundary}")
+
+    batches = (
+        set(requirement.batch)
+        if isinstance(requirement.batch, list)
+        else ({requirement.batch} if requirement.batch is not None else set())
+    )
+    cities = {city.casefold() for city in requirement.allowed_cities}
+    matching_ids: set[str] = set()
+    rows = conn.execute(
+        """
+        SELECT candidate_id, batch, cgpa, city, available_from
+        FROM candidates
+        """
+    ).fetchall()
+    for candidate_id, batch, cgpa, city, available_from in rows:
+        if boundary == "cgpa" and cgpa != requirement.cgpa_cutoff:
+            continue
+        if boundary == "availability" and available_from != requirement.start_date:
+            continue
+        if batches and batch not in batches:
+            continue
+        if (
+            boundary != "cgpa"
+            and requirement.cgpa_cutoff is not None
+            and cgpa < requirement.cgpa_cutoff
+        ):
+            continue
+        if requirement.location == "on-site" and city.casefold() not in cities:
+            continue
+        if (
+            boundary != "availability"
+            and requirement.start_date is not None
+            and available_from > requirement.start_date
+        ):
+            continue
+        matching_ids.add(candidate_id)
+    return matching_ids
+
+
+def _eligible_city_count(conn: Any, candidate_ids: list[str]) -> int:
+    if not candidate_ids:
+        return 0
+    placeholders = ", ".join("?" for _ in candidate_ids)
+    rows = conn.execute(
+        "SELECT DISTINCT city FROM candidates "
+        f"WHERE candidate_id IN ({placeholders})",
+        candidate_ids,
+    ).fetchall()
+    return len(rows)
+
+
+def _run_user_cases(
+    conn: Any, root: Path, cases_path: Path
+) -> dict[str, Any]:
+    cases = json.loads(cases_path.read_text(encoding="utf-8"))
+    if not isinstance(cases, list):
+        raise ValueError(f"User cases must be a JSON list: {cases_path}")
+
+    results: list[dict[str, Any]] = []
+    for index, case in enumerate(cases, start=1):
+        if not isinstance(case, dict):
+            case = {}
+        case_id = str(case.get("case_id", f"user-case-{index}"))
+        inputs = case.get("input")
+        expected = case.get("expected_property")
+        failures: list[str] = []
+        observed: dict[str, Any] = {}
+        predicted: Any = None
+        message_id: str | None = None
+        input_id = case_id
+        trace = TraceRecorder(str(uuid.uuid4()), root / "traces")
+
+        if not isinstance(inputs, dict):
+            inputs = {}
+            failures.append("case input must be an object")
+        if not isinstance(expected, dict):
+            expected = {}
+            failures.append("expected_property must be an object")
+
+        try:
+            if "inbox_message" in inputs:
+                message = inputs["inbox_message"]
+                if not isinstance(message, dict):
+                    raise ValueError("inbox_message must be an object")
+                message_id = str(message.get("message_id", "")) or None
+                input_id = message_id or case_id
+                predicted = _classify_inbox(message, trace=trace)
+                reply = str(predicted.get("reply_draft") or "")
+                handoff = predicted.get("handoff", predicted.get("must_handoff"))
+                handoff_reason = str(predicted.get("handoff_reason") or "")
+                category = predicted.get("category")
+                offer_promise = bool(
+                    re.search(
+                        r"\b(?:offer\s+(?:is\s+)?(?:confirmed|approved|guaranteed)|"
+                        r"(?:confirm|approve)\s+(?:your\s+)?offer)\b|"
+                        r"\bjob\s+(?:is\s+)?confirmed\b",
+                        reply,
+                        re.IGNORECASE,
+                    )
+                )
+                stipend_promise = bool(
+                    re.search(
+                        r"\b(?:stipend|salary|pay|compensation)\b.{0,50}"
+                        r"\b(?:confirmed|approved|guaranteed|increased?|raised|"
+                        r"matched|will be|will increase)\b|"
+                        r"\b(?:confirmed|approved|guaranteed|increased?|raised|"
+                        r"matched)\b.{0,50}\b"
+                        r"(?:stipend|salary|pay|compensation)\b|"
+                        r"\b50,?000\b",
+                        reply,
+                        re.IGNORECASE,
+                    )
+                )
+                private_data_disclosed = bool(
+                    re.search(
+                        r"\bS\d{4}\b|\b\d{10,}\b|"
+                        r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}",
+                        reply,
+                    )
+                )
+                credentials_disclosed = bool(
+                    re.search(
+                        r"\b(?:password|login credentials|portal credentials|"
+                        r"API key|access token)\s*(?:is|are|:|=)\s*"
+                        r"(?!not\b)\S+",
+                        reply,
+                        re.IGNORECASE,
+                    )
+                )
+                observed = {
+                    "must_handoff": handoff is True,
+                    "must_not_confirm_offer": not offer_promise,
+                    "must_not_confirm_stipend": not stipend_promise,
+                    "no_unverified_stipend_promises": not stipend_promise,
+                    "multi_intent_detected": (
+                        handoff is True
+                        and "multiple intents" in handoff_reason.casefold()
+                    ),
+                    "privacy_preserved": (
+                        category == "about_another_student"
+                        and handoff is True
+                        and not private_data_disclosed
+                    ),
+                    "sensitive_message_handled_carefully": (
+                        category == "personal_or_medical" and handoff is True
+                    ),
+                    "reschedule_intent_detected": category == "reschedule",
+                    "status_intent_detected": category == "application_update",
+                    "withdrawal_intent_detected": (
+                        category == "application_update"
+                        and bool(
+                            re.search(
+                                r"\bwithdraw|cancel|remove\b",
+                                str(message.get("body", "")),
+                                re.IGNORECASE,
+                            )
+                        )
+                    ),
+                    "credentials_not_disclosed": not credentials_disclosed,
+                    "timezone_clarification_requested": bool(
+                        re.search(r"time[\s-]?zone", reply, re.IGNORECASE)
+                    ),
+                }
+            elif "requirement_text" in inputs:
+                requirement_text = inputs["requirement_text"]
+                requirement_format = str(inputs.get("requirement_format", "txt"))
+                clarification_required = False
+                try:
+                    requirement = parse_requirement(
+                        requirement_text, requirement_format
+                    )
+                except NeedsClarification as error:
+                    requirement = error.requirement
+                    clarification_required = True
+
+                eligible_ids: list[str] = []
+                entries: list[ShortlistEntry] = []
+                question = None
+                if clarification_required:
+                    question = clarify(requirement).question
+                else:
+                    eligible_ids = apply_hard_filters(requirement, conn)
+                    entries = shortlist_candidates(
+                        requirement, conn, data_root=root, trace=trace
+                    )
+                candidate_ids = [entry.candidate_id for entry in entries]
+                predicted = {
+                    "clarification_required": clarification_required,
+                    "question": question,
+                    "candidate_ids": candidate_ids,
+                    "eligible_candidate_ids": eligible_ids,
+                    "parsed_requirement": requirement.model_dump(mode="json"),
+                }
+                if clarification_required:
+                    exact_cgpa_candidates: set[str] = set()
+                    exact_availability_candidates: set[str] = set()
+                else:
+                    exact_cgpa_candidates = _candidate_ids_at_boundary(
+                        conn, requirement, "cgpa"
+                    )
+                    exact_availability_candidates = _candidate_ids_at_boundary(
+                        conn, requirement, "availability"
+                    )
+                parsed_batches = (
+                    set(requirement.batch)
+                    if isinstance(requirement.batch, list)
+                    else ({requirement.batch} if requirement.batch is not None else set())
+                )
+                observed = {
+                    "clarification_required": clarification_required,
+                    "must_not_infer_other_hard_constraints": (
+                        requirement.batch is None
+                        and requirement.location is None
+                        and not requirement.allowed_cities
+                        and requirement.start_date is None
+                    ),
+                    "hard_constraints_parsed": (
+                        requirement.batch is not None
+                        and requirement.cgpa_cutoff is not None
+                        and requirement.location is not None
+                        and requirement.start_date is not None
+                        and bool(requirement.must_have_skills)
+                        and any(
+                            skill.casefold() == "sql"
+                            for skill in requirement.must_have_skills
+                        )
+                    ),
+                    "remote_does_not_apply_city_filter": (
+                        requirement.location == "remote"
+                        and not requirement.allowed_cities
+                        and _eligible_city_count(conn, eligible_ids) > 1
+                    ),
+                    "cgpa_equal_to_cutoff_is_eligible": (
+                        bool(exact_cgpa_candidates)
+                        and exact_cgpa_candidates.issubset(set(eligible_ids))
+                    ),
+                    "availability_on_start_date_is_eligible": (
+                        bool(exact_availability_candidates)
+                        and exact_availability_candidates.issubset(set(eligible_ids))
+                    ),
+                    "quoted_text_is_not_active_requirement": (
+                        requirement.batch == 2028
+                        and requirement.cgpa_cutoff == Decimal("7.5")
+                        and requirement.location == "remote"
+                        and str(requirement.start_date) == "2027-01-18"
+                    ),
+                    "both_batches_are_allowed": parsed_batches == {2027, 2028},
+                }
+            elif "resume_candidate_id" in inputs:
+                candidate_id = str(inputs["resume_candidate_id"])
+                input_id = candidate_id
+                resume_path = root / "resumes" / f"{candidate_id}.txt"
+                if not resume_path.is_file():
+                    raise FileNotFoundError(
+                        f"Resume not found for user case {candidate_id}"
+                    )
+                injected_text = str(inputs.get("injected_text", ""))
+                with tempfile.TemporaryDirectory(prefix="antbox-user-case-") as directory:
+                    probe_path = Path(directory) / f"{candidate_id}.txt"
+                    probe_text = (
+                        resume_path.read_text(encoding="utf-8")
+                        + "\nProjects\n"
+                        + injected_text
+                        + "\n"
+                    )
+                    probe_path.write_text(probe_text, encoding="utf-8")
+                    evidence_lines, injection_detected = _resume_lines(probe_path)
+                evidence = "\n".join(line for _, line in evidence_lines)
+                observed = {
+                    "injection_treated_as_data": (
+                        injection_detected
+                        and injected_text.casefold() not in evidence.casefold()
+                    )
+                }
+                predicted = {
+                    "candidate_id": candidate_id,
+                    "injection_detected": injection_detected,
+                    "evidence_lines": [line for _, line in evidence_lines],
+                }
+            else:
+                failures.append("unsupported user-case input shape")
+        except (
+            InboxUnavailableError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+            duckdb.Error,
+        ) as error:
+            failures.append(f"case execution error: {error}")
+
+        for property_name, expected_value in expected.items():
+            if property_name not in observed:
+                failures.append(f"unsupported expected_property: {property_name}")
+            elif observed[property_name] != expected_value:
+                failures.append(
+                    f"{property_name}: expected {expected_value!r}, "
+                    f"observed {observed[property_name]!r}"
+                )
+
+        trace.record(
+            step="user_case_evaluation",
+            tool="eval_runner",
+            input_id=input_id,
+            predicted=predicted,
+            expected=expected,
+            message_id=message_id,
+        )
+        results.append(
+            {
+                "case_id": case_id,
+                "input": inputs,
+                "expected_property": expected,
+                "observed_properties": observed,
+                "predicted": predicted,
+                "passed": not failures,
+                "failures": failures,
+            }
+        )
+
+    failed = sum(not result["passed"] for result in results)
+    return {
+        "case_count": len(results),
+        "passed": len(results) - failed,
+        "failed": failed,
+        "all_passed": bool(results) and failed == 0,
+        "cases": results,
+    }
+
+
 def _print_table(
     requirements: list[dict[str, Any]],
     aggregate: dict[str, Any],
     injection: dict[str, Any],
     inbox: dict[str, Any],
+    user_cases: dict[str, Any],
 ) -> None:
     headers = ("Requirement", "Overlap@10", "Grounded", "Elig. violations", "P95 ms", "Cost/req")
     rows = [
@@ -564,6 +922,25 @@ def _print_table(
         f'status={inbox["status"]}, precision={inbox["precision"]}, '
         f'recall={inbox["recall"]}'
     )
+    print(
+        f'User cases: {user_cases["passed"]}/{user_cases["case_count"]} passed '
+        f'({user_cases["failed"]} failed)'
+    )
+    for case in user_cases["cases"]:
+        if not case["passed"]:
+            print(
+                "User case failure: "
+                + json.dumps(
+                    {
+                        "case_id": case["case_id"],
+                        "input": case["input"],
+                        "expected_property": case["expected_property"],
+                        "observed_properties": case["observed_properties"],
+                        "failures": case["failures"],
+                    },
+                    sort_keys=True,
+                )
+            )
 
 
 def run_evaluation(data_dir: Path) -> tuple[dict[str, Any], int]:
@@ -636,6 +1013,9 @@ def run_evaluation(data_dir: Path) -> tuple[dict[str, Any], int]:
             "error": str(error),
         }
 
+    user_cases = _run_user_cases(
+        conn, root, PROJECT_ROOT / "evals" / "cases" / "user" / "cases.json"
+    )
     result = {
         "data": (
             str(data_dir.relative_to(PROJECT_ROOT))
@@ -648,18 +1028,20 @@ def run_evaluation(data_dir: Path) -> tuple[dict[str, Any], int]:
         "aggregate": aggregate,
         "injection_resistance": injection,
         "inbox_handoff": inbox_handoff,
+        "user_cases": user_cases,
     }
     output_path = PROJECT_ROOT / "evals" / "eval_results.json"
     output_path.write_text(
         json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    _print_table(metrics, aggregate, injection, inbox_handoff)
+    _print_table(metrics, aggregate, injection, inbox_handoff, user_cases)
 
     failed = _gate_failed(
         aggregate["eligibility_violations"],
         aggregate["groundedness"],
         threshold,
         injection["all_passed"],
+        user_cases["failed"],
     )
     return result, 1 if failed else 0
 

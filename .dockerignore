@@ -11,3 +11,4 @@ requirements
 tests
 evals/cases
 evals/eval_results.json
+traces
